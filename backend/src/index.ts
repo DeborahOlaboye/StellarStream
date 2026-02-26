@@ -17,6 +17,7 @@ import { prisma } from './lib/db.js';
 import batchRoutes from './api/routes.js';
 import healthRoutes from './api/health.routes.js';
 import { scheduleSnapshotMaintenance } from './services/snapshot.scheduler.js';
+import { StaleStreamCleanupWorker } from './stale-stream-cleanup.worker.js';
 
 
 Sentry.init({
@@ -38,6 +39,7 @@ const PORT = process.env.PORT ?? 3000;
 
 
 const wsService = new WebSocketService(io);
+const cleanupWorker = new StaleStreamCleanupWorker();
 // Security: Helmet for secure HTTP headers
 app.use(helmet({
   contentSecurityPolicy: {
@@ -128,7 +130,10 @@ async function start(): Promise<void> {
   
   // Initialize snapshot maintenance scheduler
   scheduleSnapshotMaintenance();
-  
+
+  // Start hourly stale stream cleanup worker
+  cleanupWorker.start();
+
   app.listen(PORT, () => {
     console.log(`🚀 Server is running on port ${PORT}`);
   });
@@ -136,6 +141,7 @@ async function start(): Promise<void> {
 
 function shutdown(signal: string): void {
   console.log(`${signal} received, shutting down gracefully...`);
+  cleanupWorker.stop();
   closeRedis()
     .then(() => prisma.$disconnect())
     .then(() => {
